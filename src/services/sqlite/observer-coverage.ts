@@ -574,6 +574,7 @@ export interface RecoveryTurnBatch {
     toolInput: string | null;
     toolResponse: string | null;
     cwd: string | null;
+    captureProject?: string;
     agentId?: string;
     agentType?: string;
     createdAtEpoch: number;
@@ -654,15 +655,21 @@ function boundField(raw: string | null, maxChars: number): string | null {
 }
 
 interface RecoverySource {
+  project: string | null;
   cwd: string | null;
   agent_id: string | null;
   agent_type: string | null;
 }
 
 function recoverySourceColumns(db: Database): string {
-  return ['cwd', 'agent_id', 'agent_type']
+  return ['project', 'cwd', 'agent_id', 'agent_type']
     .map(name => columnExists(db, 'tool_uses', name) ? name : 'NULL AS ' + name)
     .join(', ');
+}
+
+// Mirror live Codex capture. Resolving the path again can name a different checkout.
+function recoveryCaptureProject(platformSource: string, row: RecoverySource): string | undefined {
+  return platformSource === 'codex' && row.cwd?.trim() && row.project ? row.project : undefined;
 }
 
 export function buildRecoveryManifest(
@@ -760,8 +767,11 @@ export function buildRecoveryManifest(
     }
     payloadRows.sort((a, b) => a.id - b.id);
     for (const row of payloadRows) {
+      const fields = [row.tool_name, row.tool_input, row.tool_response, row.cwd, row.agent_id, row.agent_type];
+      const captureProject = recoveryCaptureProject(normalizedSource, row);
+      if (captureProject) fields.push(captureProject);
       const digest = createHash('sha256')
-        .update(JSON.stringify([row.tool_name, row.tool_input, row.tool_response, row.cwd, row.agent_id, row.agent_type]))
+        .update(JSON.stringify(fields))
         .digest('hex');
       payloadDigests.push({ id: row.id, toolUseId: row.tool_use_id ?? '', digest });
     }
@@ -876,6 +886,7 @@ export function loadRecoveryReconstructionContext(
       toolInput: boundField(row.tool_input, maxChars),
       toolResponse: boundField(row.tool_response, maxChars),
       cwd: row.cwd,
+      captureProject: recoveryCaptureProject(manifest.platformSource, row),
       ...(row.agent_id ? { agentId: row.agent_id } : {}),
       ...(row.agent_type ? { agentType: row.agent_type } : {}),
       createdAtEpoch: row.created_at_epoch,

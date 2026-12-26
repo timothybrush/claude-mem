@@ -17,6 +17,8 @@ import {
 import { SettingsDefaultsManager } from '../../src/shared/SettingsDefaultsManager.js';
 import { LIVE_OBSERVER_MAX_AGE_MS } from '../../src/shared/observer-work-policy.js';
 import { paidSendBudgetForClaimedBatch } from '../../src/services/worker/paid-send-budget.js';
+import { CodexProvider } from '../../src/services/worker/CodexProvider.js';
+import { ModeManager } from '../../src/services/domain/ModeManager.js';
 import type { ActiveSession } from '../../src/services/worker-types.js';
 import * as quotaCooldown from '../../src/shared/quota-cooldown.js';
 import * as providerDispatch from '../../src/services/worker/provider-dispatch.js';
@@ -46,7 +48,11 @@ function restoreEnv() {
 
 function createRunnerHarness(onTurn?: (toolUseIds: string[], signal: AbortSignal, session: ActiveSession) => Promise<void>) {
   const store = new SessionStore(':memory:');
-  const dbManager = { getSessionStore: () => store, getSessionById: (id: number) => store.getSessionById(id) } as unknown as DatabaseManager;
+  const dbManager = {
+    getSessionStore: () => store,
+    getSessionById: (id: number) => store.getSessionById(id),
+    getCloudSync: () => null,
+  } as unknown as DatabaseManager;
   const sessionManager = new SessionManager(dbManager);
   const nowMs = 1_700_000_600_000;
   const expiredMs = nowMs - LIVE_OBSERVER_MAX_AGE_MS - 60_000;
@@ -357,6 +363,70 @@ describe('ObserverRecoveryRunner', () => {
     h.store.close();
   });
 
+  it('keeps Codex recovery within the approved checkout and send budget when a session moves', async () => {
+    setOpenAICompatEnv();
+    const { store, deps, nowMs } = createRunnerHarness();
+    ModeManager.getInstance().loadMode('code');
+    let calls = 0;
+    class OfflineCodex extends CodexProvider {
+      protected override resolveContextWindow() { return Promise.resolve(128_000); }
+      protected override deferInitRequest() { return true; }
+      protected override async query(...[, , , , budget]: Parameters<CodexProvider['query']>) {
+        budget?.recordPaidSend();
+        calls++;
+        return { content: `<observation><type>bugfix</type><title>Read build ${calls}</title>
+          <narrative>Reviewed build ${calls}.</narrative><facts><fact>Read the version file.</fact></facts>
+          <concepts><concept>problem-solution</concept></concepts></observation>` };
+      }
+    }
+    const provider = new OfflineCodex(deps.dbManager, deps.sessionManager);
+    try {
+      const target = { platformSource: 'codex', contentSessionId: 'moved' };
+      const sessionDbId = store.createSDKSession('moved', 'current', 'review', undefined, 'codex');
+      store.saveUserPrompt('moved', 1, 'review', sessionDbId);
+      for (const [i, project] of ['first', 'second'].entries()) {
+        store.upsertToolUse({
+          ...target, sessionDbId, project, cwd: '/same/path', toolUseId: `read-${i}`,
+          toolName: 'Read', toolResponse: 'ok', promptNumber: 1,
+          createdAtEpoch: nowMs - LIVE_OBSERVER_MAX_AGE_MS - 100 + i,
+        });
+      }
+      const request = { ...target, maxPaidSends: 1 };
+      const preview = () => buildRecoveryManifest(store.db, SettingsDefaultsManager.getAllDefaults(), { ...request, nowMs });
+      const runner = new ObserverRecoveryRunner({
+        ...deps,
+        startGenerator: async session => {
+          if (!session) throw new Error('missing recovery session');
+          await provider.startSession(session);
+        },
+      });
+      const initial = preview();
+      expect(initial.candidateCount).toBe(2);
+      const started = await runner.start({ ...request, previewToken: initial.previewToken });
+      if (!started.ok) throw new Error(started.code);
+      const result = await waitTerminal(runner, started.run.runId);
+      const saved = () => store.db.query('SELECT project FROM observations ORDER BY id').all();
+      expect(saved()).toEqual([{ project: 'first' }]);
+      expect(result).toMatchObject({ status: 'budget_exhausted', paidSends: 1, observed: 1, remainingGap: 1 });
+      const remaining = preview();
+      expect(remaining.candidateIds).toEqual([initial.candidateIds[1]]);
+
+      store.db.prepare("UPDATE tool_uses SET project='renamed' WHERE id=?").run(remaining.candidateIds[0]);
+      expect(await runner.start({ ...request, previewToken: remaining.previewToken }))
+        .toEqual({ ok: false, code: 'stale_preview' });
+      expect(calls).toBe(1);
+
+      const confirmed = await runner.start({ ...request, previewToken: preview().previewToken });
+      if (!confirmed.ok) throw new Error(confirmed.code);
+      expect(await waitTerminal(runner, confirmed.run.runId)).toMatchObject({ status: 'completed', paidSends: 1 });
+      expect(saved()).toEqual([{ project: 'first' }, { project: 'renamed' }]);
+      expect(store.getSessionById(sessionDbId)?.project).toBe('current');
+    } finally {
+      await provider.close();
+      store.close();
+    }
+  });
+
   it('preserves source attribution and refuses a changed checkout after preview', async () => {
     setOpenAICompatEnv();
     const h = createRunnerHarness();
@@ -369,6 +439,7 @@ describe('ObserverRecoveryRunner', () => {
       const { loadRecoveryReconstructionContext } = await import('../../src/services/sqlite/observer-coverage.js');
       const ctx = loadRecoveryReconstructionContext(h.store.db, manifest);
       expect(ctx.turns[0].toolUses[0]).toMatchObject({ cwd: '/checkout/a', agentId: 'helper' });
+      expect(ctx.turns[0].toolUses[0].captureProject).toBeUndefined();
       h.store.db.prepare("UPDATE tool_uses SET cwd='/checkout/b' WHERE id=?").run(id);
       expect(await h.runner.start({ ...q, previewToken: manifest.previewToken }))
         .toEqual({ ok: false, code: 'stale_preview' });
