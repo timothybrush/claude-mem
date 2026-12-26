@@ -333,6 +333,34 @@ it('matches the timeline project selection for explicitly selected and merged ob
   }
 });
 
+for (const mode of ['keyword', 'meaning'] as const) {
+  it(`matches the viewer timeline through chained merges in ${mode} search`, async () => {
+    seed('alpha/tree', [['discovery', 'From the worktree', oldest + 2000]]);
+    seed('mixed', [['discovery', 'Selected', oldest + 4000], ['discovery', 'Unselected', oldest + 5000]]);
+    for (const table of ['observations', 'session_summaries']) {
+      store.db.run(`UPDATE ${table} SET merged_into_project = 'alpha' WHERE project = 'alpha/tree'`);
+      store.db.run(`UPDATE ${table} SET merged_into_project = 'team' WHERE project = 'alpha'`);
+    }
+    // Only this row joined alpha. The rest of mixed must stay out of team.
+    store.db.run("UPDATE observations SET merged_into_project = 'alpha' WHERE title = 'Selected'");
+    const expected = timelineRows('TEAM');
+    expect(expected.observations.map(row => row.title).sort()).toEqual([
+      'Custom newest', 'Custom oldest', 'From the worktree', 'Known', 'Selected',
+    ]);
+    for (const rows of [expected.sessions, expected.prompts]) {
+      expect(rows.map(row => row.project).sort()).toEqual(['alpha', 'alpha/tree']);
+    }
+    const result = mode === 'keyword'
+      ? await (await fetch(`${url}?viewer=true&viewer_keyword_only=true&format=json&orderBy=date_desc&query=needle&project=TEAM`)).json()
+      : await managerWithObserverCandidates().search({
+        query: 'no-literal-match', project: 'TEAM', format: 'json', orderBy: 'date_desc', dateStart: oldest,
+      }, undefined, { viewer: true });
+    for (const kind of savedKinds) {
+      expect(result[kind]).toEqual(expected[kind].map(row => ({ ...row, matchedBy: mode })));
+    }
+  });
+}
+
 it('returns the timeline row and Codex session reference for keyword and semantic hits of every kind', async () => {
   const contentId = 'shared-content';
   store.createSDKSession(contentId, 'alpha', 'Other platform');

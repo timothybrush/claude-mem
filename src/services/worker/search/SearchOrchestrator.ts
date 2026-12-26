@@ -14,7 +14,7 @@ import type {
 } from './types.js';
 import { SEARCH_CATEGORIES, SEARCH_CATEGORY_KIND, SEARCH_CONSTANTS, acceptsSemanticDistance, isCategoryRequested } from './types.js';
 import { MeaningSearchUnavailableError } from './errors.js';
-import { projectReadKeysFor, requestedSearchProjects } from './project-where-filter.js';
+import { projectReadKeysFor } from './project-where-filter.js';
 import { AppError } from '../../server/ErrorHandler.js';
 import { logger } from '../../../utils/logger.js';
 import { normalizePlatformSource } from '../../../shared/platform-source.js';
@@ -189,9 +189,7 @@ export class SearchOrchestrator {
     } = options;
     const offset = Number(options.offset ?? 0);
     const pageEnd = offset + Number(options.limit ?? SEARCH_CONSTANTS.DEFAULT_LIMIT);
-    // The viewer lists a project's own rows; every other search also reads the projects merged into it.
-    const scopeProjects = viewerSearch ? requestedSearchProjects(project, projects)
-      : projectReadKeysFor(this.sessionStore, project, projects);
+    const scopeProjects = projectReadKeysFor(this.sessionStore, project, projects);
     const scope = {
       project, projects: scopeProjects.length > 0 ? scopeProjects : undefined, platformSource,
       ...(viewerSearch && { viewerSearch: true }),

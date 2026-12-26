@@ -32,7 +32,7 @@ import type { SearchResults, StrategySearchResult, DateRange } from './search/in
 import { assertSearchHasQueryOrFilter } from './search/SearchOrchestrator.js';
 import { isCategoryRequested, type SearchCategory, type SearchFallbackReason } from './search/types.js';
 import { MeaningSearchUnavailableError } from './search/errors.js';
-import { projectReadKeysFor, requestedSearchProjects } from './search/project-where-filter.js';
+import { projectReadKeysFor } from './search/project-where-filter.js';
 import { hydrateViewerSearchRows } from './PaginationHelper.js';
 import { parseBranchHead, type BranchHead } from '../../utils/git-head.js';
 import { cutBranchScopeToStamped, resolveBranchScope, stampedCommitShas, type BranchScope } from '../git/branch-visibility.js';
@@ -532,10 +532,8 @@ export class SearchManager {
       : resolvedBranchScope !== undefined ? resolvedBranchScope
         : await this.branchScopeFor(branchHead);
     if (branchScope) options.branchScope = branchScope;
-    // Match the timeline's direct project scope in the viewer. Checkout
-    // searches read historical keys too, so they can reach pre-re-key rows.
-    const projects = viewer ? requestedSearchProjects(options.project, options.projects)
-      : projectReadKeysFor(this.sessionStore, options.project, options.projects);
+    // Like the timeline, include every project merged into the selection.
+    const projects = projectReadKeysFor(this.sessionStore, options.project, options.projects);
     if (projects.length > 0) {
       options.projects = projects;
     } else {

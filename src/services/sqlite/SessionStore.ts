@@ -7,7 +7,7 @@ import { historyContentId, isHistoryMemorySessionOf } from '../history-import/co
 import type { ProjectKeySource } from '../../utils/project-name.js';
 import type { ProjectExclusionCatalog } from '../../shared/project-list.js';
 import { foldSqliteProjectKey, projectMergeTargets, projectReadKeys, projectScopeSql, scopedProjects } from './project-read-keys.js';
-import { promptSearchProjectScopeSql, searchProjectScopeSql, type SearchProjectScope } from './search-project-scope.js';
+import { searchProjectScopeSql, type SearchProjectScope } from './search-project-scope.js';
 import { VISIBLE_USER_PROMPT_SQL } from './user-prompt-visibility.js';
 import { projectToolErrorQualification, toolErrorMetadataSqlPredicate } from '../../shared/tool-error-qualification.js';
 import {
@@ -5608,7 +5608,7 @@ export class SessionStore {
     const additionalConditions: string[] = [];
     if (options.viewerSearch) additionalConditions.push(VISIBLE_USER_PROMPT_SQL);
 
-    const scope = promptSearchProjectScopeSql(this.db, options);
+    const scope = searchProjectScopeSql('s', options, { includeMerged: false });
     if (scope) {
       additionalConditions.push(scope.sql);
       params.push(...scope.params);

@@ -35,7 +35,7 @@ import {
   SchemaNewerThanBinaryError,
 } from './connection.js';
 import { projectScopeSql, scopedProjects } from './project-read-keys.js';
-import { promptSearchProjectScopeSql, searchProjectScopeSql } from './search-project-scope.js';
+import { searchProjectScopeSql } from './search-project-scope.js';
 import { pageMatchingRows, streamRows } from './stream-rows.js';
 import { VISIBLE_USER_PROMPT_SQL } from './user-prompt-visibility.js';
 import { projectToolErrorQualification, toolErrorMetadataSqlPredicate } from '../../shared/tool-error-qualification.js';
@@ -1707,7 +1707,7 @@ export class SessionSearch {
   }
 
   private addPromptScope(scopeFilters: VectorScopeFilters, conditions: string[], params: any[]): void {
-    const scope = promptSearchProjectScopeSql(this.db, scopeFilters);
+    const scope = searchProjectScopeSql('s', scopeFilters, { includeMerged: false });
     if (scope) {
       conditions.push(scope.sql);
       params.push(...scope.params);
